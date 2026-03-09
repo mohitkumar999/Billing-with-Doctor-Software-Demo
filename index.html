@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Hospital OPD Bill & Rx Generator</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+<style>
+/* ===== PRINT AREA (Used for both Bill and Rx) ===== */
+.print-container {
+    width: 190mm;
+    min-height: 277mm;
+    background: white;
+    padding: 10mm;
+    margin: auto;
+    box-sizing: border-box;
+    position: relative;
+}
+
+/* HEADER */
+.header {
+    display: grid;
+    grid-template-columns: 30mm auto 30mm;
+    align-items: center;
+    border-bottom: 2px solid black;
+    padding-bottom: 4mm;
+    margin-bottom: 4mm;
+}
+
+.logo {
+    width: 26mm;
+    height: 26mm;
+    object-fit: contain;
+}
+
+.auto-logo {
+    width: 24mm;
+    height: 24mm;
+    background-color: #2563eb;
+    color: white;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    font-size: 24px;
+    text-align: center;
+    line-height: 1;
+    border: 2px solid #1e40af;
+}
+
+.hospitalInfo {
+    text-align: center;
+}
+
+.hospitalInfo h1 {
+    font-size: 22px;
+    font-weight: bold;
+    margin: 0;
+}
+
+.hospitalInfo p {
+    font-size: 11px;
+    margin: 1px 0;
+}
+
+.qrBox {
+    display: flex;
+    justify-content: flex-end;
+}
+
+/* TITLE */
+.billTitle {
+    text-align: center;
+    font-weight: bold;
+    border-top: 1px solid black;
+    border-bottom: 1px solid black;
+    padding: 4px;
+    margin-bottom: 6px;
+}
+
+/* INFO GRID */
+.infoGrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    row-gap: 5px;
+    font-size: 13px;
+    margin-bottom: 6px;
+}
+
+/* TABLE */
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
+table th {
+    border: 1px solid black;
+    padding: 5px;
+    background: #eee;
+}
+
+table td {
+    border: 1px solid black;
+    padding: 5px;
+    text-align: center;
+}
+
+/* AMOUNT */
+.amountSection {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.words {
+    font-style: italic;
+    font-weight: bold;
+    margin-top: 4px;
+}
+
+.footer {
+    margin-top: 50px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    align-items: flex-end;
+}
+
+.sign-box {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+}
+
+.signature-img {
+    height: 30px;
+    object-fit: contain;
+}
+
+/* RX SPECIFIC STYLES */
+.rx-symbol {
+    font-size: 32px;
+    font-weight: bold;
+    font-family: serif;
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+.rx-list {
+    margin-bottom: 20px;
+}
+.rx-item {
+    margin-bottom: 8px;
+    font-size: 14px;
+}
+.rx-item-name {
+    font-weight: bold;
+}
+.rx-item-details {
+    margin-left: 15px;
+    font-size: 13px;
+    color: #333;
+}
+
+/* ===== PRINT SETTINGS ===== */
+@page {
+    size: A4 portrait;
+    margin: 10mm;
+}
+
+@media print {
+    body {
+        background: white;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .no-print {
+        display: none !important;
+    }
+
+    #billTab:not(.hidden), #rxTab:not(.hidden) {
+        display: block !important;
+        height: auto !important;
+    }
+
+    .preview-pane {
+        width: 100% !important;
+        padding: 0 !important;
+        overflow: visible !important;
+    }
+
+    .preview-pane > div {
+        box-shadow: none !important;
+        padding: 0 !important;
+    }
+
+    .print-container {
+        width: 190mm !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+    }
+}
+</style>
+</head>
+
+<body class="bg-gray-100 flex flex-col h-screen" onload="initApp()">
+
+<datalist id="doctorList"></datalist>
+<datalist id="deptList"></datalist>
+<datalist id="serviceList"></datalist>
+<datalist id="todayTokens"></datalist>
+
+<div class="no-print bg-white shadow-md p-4 flex gap-4 z-10 overflow-x-auto whitespace-nowrap">
+    <button onclick="switchTab('billTab')" id="btnBillTab" class="px-4 py-2 bg-blue-600 text-white rounded font-bold transition-colors">Bill Entry</button>
+    <button onclick="switchTab('rxTab')" id="btnRxTab" class="px-4 py-2 bg-gray-200 text-gray-700 rounded font-bold hover:bg-gray-300 transition-colors">Prescription (Rx)</button>
+    <button onclick="switchTab('historyTab')" id="btnHistoryTab" class="px-4 py-2 bg-gray-200 text-gray-700 rounded font-bold hover:bg-gray-300 transition-colors">History</button>
+    <button onclick="switchTab('mastersTab')" id="btnMastersTab" class="px-4 py-2 bg-gray-200 text-gray-700 rounded font-bold hover:bg-gray-300 transition-colors">Manage Lists</button>
+    <button onclick="switchTab('settingsTab')" id="btnSettingsTab" class="px-4 py-2 bg-gray-200 text-gray-700 rounded font-bold hover:bg-gray-300 transition-colors">Settings</button>
+</div>
+
+<div id="billTab" class="flex flex-1 overflow-hidden">
+    
+    <div class="no-print w-1/2 p-6 overflow-auto border-r border-gray-300">
+        <div class="bg-white shadow-lg rounded-xl p-6">
+            <h2 class="text-xl font-semibold mb-4 border-b pb-2">OPD Bill Entry</h2>
+
+            <div class="grid grid-cols-2 gap-3 mb-4">
+                
+                <div class="flex gap-2 col-span-2">
+                    <input id="tokenNo" placeholder="Token No" class="border p-2 rounded w-1/4 font-bold text-green-800 text-center" oninput="updatePreview()" title="Token Number">
+                    <input id="billNo" placeholder="Bill No" class="border p-2 rounded w-1/4 font-bold text-blue-800 text-center" oninput="updatePreview()" title="Bill Number">
+                    <input type="datetime-local" id="billDateTime" class="border p-2 rounded w-1/2" onchange="updatePreview()">
+                </div>
+                
+                <input id="uhid" placeholder="UHID" class="border p-2 rounded w-full" oninput="updatePreview()">
+                <input id="name" placeholder="Patient Name*" class="border p-2 rounded w-full font-bold" oninput="updatePreview()">
+                
+                <div class="flex gap-2 w-full">
+                    <input id="age" type="number" placeholder="Age" class="border p-2 rounded w-1/2" oninput="updatePreview()" min="0">
+                    <select id="gender" class="border p-2 rounded w-1/2 bg-white" onchange="updatePreview()">
+                        <option value="">Sex</option>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                    </select>
+                </div>
+                
+                <input id="mobile" type="tel" maxlength="10" placeholder="Mobile (10 digits)" class="border p-2 rounded w-full" oninput="this.value = this.value.replace(/[^0-9]/g, ''); updatePreview()">
+                <input id="guardian" placeholder="Guardian Name" class="border p-2 rounded w-full" oninput="updatePreview()">
+                <input id="doctor" list="doctorList" placeholder="Consultant" class="border p-2 rounded w-full" oninput="updatePreview()">
+                <input id="dept" list="deptList" placeholder="Department" class="col-span-2 border p-2 rounded w-full" oninput="updatePreview()">
+            </div>
+
+            <div class="bg-blue-50 p-4 rounded border border-blue-200 mb-4">
+                <h3 class="font-bold text-sm mb-2 text-blue-800">Add Services</h3>
+                <div class="grid grid-cols-12 gap-2 mb-2">
+                    <input id="serviceName" list="serviceList" placeholder="Service Name*" class="col-span-4 border p-2 rounded text-sm" onchange="autoFillRate()">
+                    <input id="serviceQty" type="number" placeholder="Qty" value="1" class="col-span-2 border p-2 rounded text-sm">
+                    <input id="serviceRate" type="number" placeholder="Rate" class="col-span-2 border p-2 rounded text-sm">
+                    <input id="serviceDisc" type="number" placeholder="Disc(₹)" class="col-span-2 border p-2 rounded text-sm">
+                    <button onclick="addService()" class="col-span-2 bg-blue-600 text-white rounded text-sm font-bold hover:bg-blue-700">Add</button>
+                </div>
+
+                <table class="w-full text-sm mt-2">
+                    <thead class="bg-blue-200 text-blue-900">
+                        <tr><th class="text-left p-1">Service</th><th class="p-1">Qty</th><th class="p-1">Rate</th><th class="p-1">Net</th><th class="p-1">Act</th></tr>
+                    </thead>
+                    <tbody id="serviceEntryList" class="bg-white"></tbody>
+                </table>
+            </div>
+
+            <div class="flex gap-2 mt-4">
+                <button onclick="validateAndProcessBill('print')" class="flex-1 bg-black hover:bg-gray-800 text-white font-bold py-2 rounded shadow">Print Bill</button>
+                <button onclick="validateAndProcessBill('pdf')" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded shadow">Download PDF</button>
+                <button onclick="resetBillFields()" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded shadow">Next Patient</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="preview-pane w-1/2 p-6 overflow-auto">
+        <div class="bg-white shadow-lg rounded-xl p-6 flex justify-center">
+            <div id="printArea" class="print-container">
+                <div class="header">
+                    <img src="" id="pLogo" class="logo" alt="Logo" style="display:none;">
+                    <div id="pAutoLogo" class="auto-logo" style="display:none;"></div>
+
+                    <div class="hospitalInfo">
+                        <h1 id="pHospitalName">ARYAVART HOSPITAL</h1>
+                        <p id="pAddress1">N.H-58 Near Toll Plaza Roorkee Road</p>
+                        <p id="pAddress2">Daurala, Meerut (U.P.)</p>
+                        <p id="pPhone">PH : +91-7055218361</p>
+                    </div>
+                    
+                    <div class="qrBox"><div id="qrcode"></div></div>
+                </div>
+
+                <div class="billTitle">OPD Procedure / Cum Bill Receipt</div>
+
+                <div class="infoGrid">
+                    <div>Token No : <span id="pToken" class="font-bold text-base"></span></div>
+                    <div>Bill No : <span id="pBill"></span></div>
+                    <div>UHID : <span id="pUhid"></span></div>
+                    <div>Patient Name : <span id="pName" class="font-bold"></span></div>
+                    <div>Age/Sex : <span id="pAge"></span></div>
+                    <div>Mobile : <span id="pMobile"></span></div>
+                    <div>Date & Time : <span id="date"></span></div>
+                    <div>Guardian Name : <span id="pGuardian"></span></div>
+                    <div>Department : <span id="pDept"></span></div>
+                    <div>Consultant : <span id="pDoctor"></span></div>
+                </div>
+
+                <table>
+                    <thead>
+                        <tr><th class="text-left">Services</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Discount</th><th>Net Amount</th></tr>
+                    </thead>
+                    <tbody id="pServicesTableBody"></tbody>
+                </table>
+
+                <div class="amountSection border-t border-black pt-2">
+                    Total Amount : ₹ <span id="pTotal">0.00</span><br>
+                    Total Discount : ₹ <span id="pDiscShow">0.00</span><br>
+                    <b>Received Amount : ₹ <span id="pReceived">0.00</span></b>
+                    <div class="words" id="pWords">Rupees Zero Only</div>
+                </div>
+
+                <div class="footer">
+                    <div>Received With Thanks</div>
+                    <div class="sign-box">
+                        <img id="pSignature" src="" class="signature-img" style="display:none;" alt="Signature">
+                        <div>Authorised Signatory</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="rxTab" class="hidden flex flex-1 overflow-hidden">
+    <div class="no-print w-1/2 p-6 overflow-auto border-r border-gray-300">
+        <div class="bg-white shadow-lg rounded-xl p-6">
+            <div class="flex justify-between items-center mb-4 border-b pb-2">
+                <h2 class="text-xl font-semibold">Doctor Prescription</h2>
+                <div class="flex items-center gap-2">
+                    <label class="text-sm font-bold text-gray-600">Auto-Fetch:</label>
+                    <input id="rxToken" list="todayTokens" placeholder="Enter Token No" class="border p-1 px-2 rounded w-32 font-bold text-green-700 bg-green-50 outline-none focus:ring-2 focus:ring-green-400" oninput="fetchPatientByToken()">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-4">
+                <input type="date" id="rxDate" class="border p-2 rounded w-full" onchange="updateRxPreview()">
+                <input id="rxDoctor" list="doctorList" placeholder="Doctor Name" class="border p-2 rounded w-full font-bold text-indigo-800" oninput="updateRxPreview()">
+                
+                <input id="rxName" placeholder="Patient Name*" class="border p-2 rounded w-full font-bold" oninput="updateRxPreview()">
+                <div class="flex gap-2 w-full">
+                    <input id="rxAge" type="number" placeholder="Age" class="border p-2 rounded w-1/2" oninput="updateRxPreview()">
+                    <select id="rxGender" class="border p-2 rounded w-1/2 bg-white" onchange="updateRxPreview()">
+                        <option value="">Sex</option><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="bg-indigo-50 p-4 rounded border border-indigo-200 mb-4">
+                <h3 class="font-bold text-sm mb-2 text-indigo-800">Clinical Details</h3>
+                <div class="grid grid-cols-3 gap-2 mb-2">
+                    <input id="rxBp" placeholder="BP (e.g. 120/80)" class="border p-2 rounded text-sm" oninput="updateRxPreview()">
+                    <input id="rxWeight" placeholder="Weight (kg)" class="border p-2 rounded text-sm" oninput="updateRxPreview()">
+                    <input id="rxTemp" placeholder="Temp (°F)" class="border p-2 rounded text-sm" oninput="updateRxPreview()">
+                </div>
+                <input id="rxDiagnosis" placeholder="Diagnosis / Chief Complaint" class="border p-2 rounded w-full text-sm" oninput="updateRxPreview()">
+            </div>
+
+            <div class="bg-green-50 p-4 rounded border border-green-200 mb-4">
+                <h3 class="font-bold text-sm mb-2 text-green-800">Prescribe Medicines</h3>
+                
+                <div class="grid grid-cols-12 gap-2 mb-2">
+                    <input id="medName" placeholder="Medicine Name*" class="col-span-5 border p-2 rounded text-sm">
+                    
+                    <select id="medDosage" class="col-span-3 border p-2 rounded text-sm bg-white">
+                        <option value="">Dosage</option>
+                        <option value="OD (दिन में 1 बार)">OD (1 Time)</option>
+                        <option value="BD (दिन में 2 बार)">BD (2 Times)</option>
+                        <option value="TDS (दिन में 3 बार)">TDS (3 Times)</option>
+                        <option value="HS (रात को सोते समय)">HS (At Night)</option>
+                        <option value="SOS (ज़रूरत पड़ने पर)">SOS (As Needed)</option>
+                    </select>
+                    
+                    <input id="medDays" placeholder="Days" class="col-span-2 border p-2 rounded text-sm">
+                    <button onclick="addMedicine()" class="col-span-2 bg-green-600 text-white rounded text-sm font-bold hover:bg-green-700">Add</button>
+                    
+                    <select id="medInstruction" class="col-span-6 border p-2 rounded text-sm bg-white mt-1">
+                        <option value="">Timing / Instruction</option>
+                        <option value="खाने के बाद (After Food)">खाने के बाद (After Food)</option>
+                        <option value="खाली पेट (Before Food)">खाली पेट (Before Food)</option>
+                        <option value="नाश्ते के बाद (After Breakfast)">नाश्ते के बाद (After Breakfast)</option>
+                        <option value="पानी के साथ (With Water)">पानी के साथ (With Water)</option>
+                        <option value="दूध के साथ (With Milk)">दूध के साथ (With Milk)</option>
+                    </select>
+                    
+                    <input id="medNotes" placeholder="Additional Notes..." class="col-span-6 border p-2 rounded text-sm mt-1">
+                </div>
+                
+                <ul id="medEntryList" class="text-sm list-disc pl-5 mt-2 text-gray-700"></ul>
+            </div>
+
+            <div class="bg-yellow-50 p-4 rounded border border-yellow-200 mb-4">
+                <h3 class="font-bold text-sm mb-2 text-yellow-800">Advised Investigations</h3>
+                <div class="flex gap-2">
+                    <input id="invName" list="serviceList" placeholder="Test / Scan Name" class="flex-1 border p-2 rounded text-sm">
+                    <button onclick="addInvestigation()" class="bg-yellow-600 text-white rounded text-sm px-4 font-bold hover:bg-yellow-700">Add</button>
+                </div>
+                <ul id="invEntryList" class="text-sm list-disc pl-5 mt-2 text-gray-700"></ul>
+            </div>
+
+            <div class="flex gap-2 mt-4">
+                <button onclick="validateAndProcessRx('print')" class="flex-1 bg-black hover:bg-gray-800 text-white font-bold py-2 rounded shadow">Print Rx</button>
+                <button onclick="validateAndProcessRx('pdf')" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded shadow">Download Rx PDF</button>
+                <button onclick="resetRxFields()" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded shadow">Clear Pad</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="preview-pane w-1/2 p-6 overflow-auto">
+        <div class="bg-white shadow-lg rounded-xl p-6 flex justify-center">
+            <div id="printRxArea" class="print-container">
+                <div class="header">
+                    <img src="" id="pLogoRx" class="logo" alt="Logo" style="display:none;">
+                    <div id="pAutoLogoRx" class="auto-logo" style="display:none;"></div>
+                    <div class="hospitalInfo">
+                        <h1 id="pHospitalNameRx">ARYAVART HOSPITAL</h1>
+                        <p id="pAddress1Rx">N.H-58 Near Toll Plaza Roorkee Road</p>
+                        <p id="pAddress2Rx">Daurala, Meerut (U.P.)</p>
+                        <p id="pPhoneRx">PH : +91-7055218361</p>
+                    </div>
+                    <div class="qrBox" style="opacity: 0;"></div> </div>
+
+                <div class="border-t border-b border-black py-2 mb-4 text-sm flex justify-between items-center">
+                    <div>
+                        <b>Name:</b> <span id="pRxName"></span> &nbsp;|&nbsp; 
+                        <b>Age/Sex:</b> <span id="pRxAgeSex"></span>
+                    </div>
+                    <div class="text-right">
+                        <b>Token No:</b> <span id="pRxToken" class="text-lg font-bold"></span><br>
+                        <b>Date:</b> <span id="pRxDate"></span>
+                    </div>
+                </div>
+
+                <div class="text-sm mb-4">
+                    <div id="pRxVitalsBox" style="display:none;" class="mb-2 text-gray-700">
+                        <b>Vitals:</b> <span id="pRxVitals"></span>
+                    </div>
+                    <div id="pRxDiagnosisBox" style="display:none;">
+                        <b>Diagnosis:</b> <span id="pRxDiagnosis"></span>
+                    </div>
+                </div>
+
+                <div class="rx-symbol">℞</div>
+                
+                <div class="rx-list" id="pRxMedicinesList">
+                    </div>
+
+                <div id="pRxInvBox" style="display:none; margin-top: 30px; border-top: 1px dashed #ccc; padding-top:10px;">
+                    <b class="text-sm uppercase tracking-wide">Advised Investigations:</b>
+                    <ul id="pRxInvestigationsList" class="list-disc pl-5 mt-2 text-sm">
+                        </ul>
+                </div>
+
+                <div class="footer" style="margin-top: 60px; border-top: 1px solid #ddd; padding-top: 15px;">
+                    <div class="text-left text-gray-800" style="font-size: 11px; line-height: 1.5;">
+                        <div class="font-bold italic text-indigo-700 mb-1">"Care with us! Wishing you a speedy recovery."</div>
+                        <div>• <b>Validity:</b> This prescription is valid for 5 days only.</div>
+                        <div>• <b>Timings:</b> Mon - Sat | <b class="text-red-600">Sunday Closed</b></div>
+                    </div>
+                    
+                    <div class="sign-box text-right">
+                        <img id="pSignatureRx" src="" class="signature-img" style="display:none;" alt="Signature">
+                        <div id="pRxDoctorFooter" class="font-bold">Doctor Signature</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="historyTab" class="hidden flex-1 overflow-auto p-6 bg-gray-100 no-print">
+    <div class="bg-white shadow-lg rounded-xl p-8 max-w-4xl mx-auto">
+        <div class="flex justify-between items-center mb-6 border-b pb-2">
+            <h2 class="text-2xl font-bold">Billing History</h2>
+            <button onclick="clearHistory()" class="bg-red-100 hover:bg-red-200 text-red-700 font-bold py-1 px-3 rounded text-sm">Clear History</button>
+        </div>
+        <table class="w-full text-left border-collapse">
+            <thead class="bg-gray-800 text-white">
+                <tr><th class="p-3 border">Token</th><th class="p-3 border">Bill No</th><th class="p-3 border">Date & Time</th><th class="p-3 border">Patient Name</th><th class="p-3 border">Total Amount</th></tr>
+            </thead>
+            <tbody id="historyTableBody" class="text-sm"></tbody>
+        </table>
+    </div>
+</div>
+
+<div id="mastersTab" class="hidden flex-1 overflow-auto p-6 bg-gray-100 no-print">
+    <div class="grid grid-cols-2 gap-6 max-w-6xl mx-auto">
+        <div class="bg-white shadow-lg rounded-xl p-6">
+            <h2 class="text-xl font-bold mb-4 border-b pb-2">Manage Doctors & Departments</h2>
+            <div class="flex gap-2 mb-4">
+                <input id="newDocName" placeholder="Doctor Name" class="border p-2 rounded flex-1">
+                <input id="newDocDept" placeholder="Department" class="border p-2 rounded flex-1">
+                <button id="btnSaveDoc" onclick="addMasterDoctor()" class="bg-green-600 text-white font-bold py-2 px-4 rounded">Add</button>
+            </div>
+            <div class="overflow-y-auto max-h-96 border rounded">
+                <table class="w-full text-left text-sm"><tbody id="masterDocsTableBody"></tbody></table>
+            </div>
+        </div>
+        <div class="bg-white shadow-lg rounded-xl p-6">
+            <h2 class="text-xl font-bold mb-4 border-b pb-2">Manage Services & Rates</h2>
+            <div class="flex gap-2 mb-4">
+                <input id="newServName" placeholder="Service Name" class="border p-2 rounded flex-1">
+                <input id="newServRate" type="number" placeholder="Rate (₹)" class="border p-2 rounded w-32">
+                <button id="btnSaveServ" onclick="addMasterService()" class="bg-green-600 text-white font-bold py-2 px-4 rounded">Add</button>
+            </div>
+            <div class="overflow-y-auto max-h-96 border rounded">
+                <table class="w-full text-left text-sm"><tbody id="masterServsTableBody"></tbody></table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="settingsTab" class="hidden flex-1 overflow-auto p-6 bg-gray-100 no-print">
+    <div class="bg-white shadow-lg rounded-xl p-8 max-w-2xl mx-auto">
+        <h2 class="text-2xl font-bold mb-6 border-b pb-2">Printing & Hospital Settings</h2>
+        <div class="grid grid-cols-1 gap-4">
+            <div><label class="block text-sm font-semibold mb-1">Hospital Name</label><input id="setHospitalName" class="w-full border p-2 rounded"></div>
+            <div><label class="block text-sm font-semibold mb-1">Address Line 1</label><input id="setAddress1" class="w-full border p-2 rounded"></div>
+            <div><label class="block text-sm font-semibold mb-1">Address Line 2 (City, State)</label><input id="setAddress2" class="w-full border p-2 rounded"></div>
+            <div><label class="block text-sm font-semibold mb-1">Phone Number</label><input id="setPhone" class="w-full border p-2 rounded"></div>
+            <div class="mt-4 p-4 border rounded bg-gray-50">
+                <label class="block text-sm font-semibold mb-1">Hospital Logo (Small JPG/PNG)</label>
+                <input type="file" id="setLogoFile" accept="image/*" class="w-full text-sm">
+            </div>
+            <div class="mt-2 p-4 border rounded bg-gray-50">
+                <label class="block text-sm font-semibold mb-1">Authorized Signature (Small PNG transparent)</label>
+                <input type="file" id="setSignatureFile" accept="image/*" class="w-full text-sm">
+            </div>
+            <button onclick="saveSettings()" class="mt-6 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded transition-colors w-full">Save & Apply Settings</button>
+            <p id="saveMessage" class="text-green-600 text-center font-bold mt-2 hidden">Settings Saved Successfully!</p>
+        </div>
+    </div>
+</div>
+
+<script>
+// --- GLOBAL VARIABLES ---
+let billServices = [];
+let rxMedicines = [];
+let rxInvestigations = [];
+
+let masterDoctors = [];
+let masterServices = [];
+let serviceRatePresets = {}; 
+
+let currentEditDocIndex = -1;
+let currentEditServIndex = -1;
+
+// --- INIT APP ---
+function initApp() {
+    loadSettings();
+    loadMasters(); 
+    renderHistory();
+    updateTodayTokensList();
+    
+    setCurrentDateTime();
+    document.getElementById("rxDate").valueAsDate = new Date();
+    
+    document.getElementById("tokenNo").value = getNextTokenNo();
+    let nextBillNo = (parseInt(localStorage.getItem('lastBillNo')) || 1000) + 1;
+    document.getElementById("billNo").value = nextBillNo;
+    
+    updatePreview();
+    updateRxPreview();
+}
+
+function setCurrentDateTime() {
+    let now = new Date();
+    let year = now.getFullYear();
+    let month = String(now.getMonth() + 1).padStart(2, '0');
+    let day = String(now.getDate()).padStart(2, '0');
+    let hours = String(now.getHours()).padStart(2, '0');
+    let minutes = String(now.getMinutes()).padStart(2, '0');
+    document.getElementById("billDateTime").value = `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getNextTokenNo() {
+    let today = new Date().toLocaleDateString();
+    let savedDate = localStorage.getItem('tokenDate');
+    let lastToken = parseInt(localStorage.getItem('lastTokenNo')) || 0;
+    
+    if (savedDate !== today) {
+        lastToken = 0;
+        localStorage.setItem('tokenDate', today);
+    }
+    return lastToken + 1;
+}
+
+// --- TABS LOGIC ---
+function switchTab(tabId) {
+    const tabs = ['billTab', 'rxTab', 'historyTab', 'mastersTab', 'settingsTab'];
+    const btns = ['btnBillTab', 'btnRxTab', 'btnHistoryTab', 'btnMastersTab', 'btnSettingsTab'];
+    
+    tabs.forEach(t => document.getElementById(t).classList.add('hidden'));
+    btns.forEach(b => {
+        document.getElementById(b).classList.replace('bg-blue-600', 'bg-gray-200');
+        document.getElementById(b).classList.replace('text-white', 'text-gray-700');
+    });
+
+    document.getElementById(tabId).classList.remove('hidden');
+    let activeBtn = 'btn' + tabId.charAt(0).toUpperCase() + tabId.slice(1);
+    document.getElementById(activeBtn).classList.replace('bg-gray-200', 'bg-blue-600');
+    document.getElementById(activeBtn).classList.replace('text-gray-700', 'text-white');
+}
+
+// --- MASTER DATA LOGIC ---
+function loadMasters() {
+    let storedDocs = localStorage.getItem('masterDoctors');
+    let storedServs = localStorage.getItem('masterServices');
+    if(storedDocs) masterDoctors = JSON.parse(storedDocs);
+    else masterDoctors = [{name: "Dr. A. Sharma", dept: "General Medicine"}];
+
+    if(storedServs) masterServices = JSON.parse(storedServs);
+    else masterServices = [{name: "OPD Consultation", rate: 500}, {name: "X-Ray", rate: 400}];
+
+    updateDataLists();
+    renderMasters();
+}
+
+function saveMasters() {
+    localStorage.setItem('masterDoctors', JSON.stringify(masterDoctors));
+    localStorage.setItem('masterServices', JSON.stringify(masterServices));
+    updateDataLists();
+    renderMasters();
+}
+
+function updateDataLists() {
+    let docList = document.getElementById("doctorList");
+    let deptList = document.getElementById("deptList");
+    let servList = document.getElementById("serviceList");
+
+    docList.innerHTML = ""; deptList.innerHTML = ""; servList.innerHTML = "";
+    serviceRatePresets = {};
+    let uniqueDepts = new Set();
+
+    masterDoctors.forEach(d => { docList.innerHTML += `<option value="${d.name}">`; if(d.dept) uniqueDepts.add(d.dept); });
+    uniqueDepts.forEach(dept => { deptList.innerHTML += `<option value="${dept}">`; });
+    masterServices.forEach(s => { servList.innerHTML += `<option value="${s.name}">`; serviceRatePresets[s.name] = s.rate; });
+}
+
+function renderMasters() {
+    let docHtml = '';
+    masterDoctors.forEach((d, i) => {
+        docHtml += `<tr class="border-b hover:bg-gray-50"><td class="p-2">${d.name}</td><td class="p-2">${d.dept}</td><td class="p-2 text-center whitespace-nowrap"><button onclick="editMasterDoctor(${i})" class="text-blue-600 font-bold hover:text-blue-800 mr-2">Edit</button><button onclick="removeMasterDoctor(${i})" class="text-red-500 font-bold hover:text-red-700">X</button></td></tr>`;
+    });
+    document.getElementById("masterDocsTableBody").innerHTML = docHtml;
+
+    let servHtml = '';
+    masterServices.forEach((s, i) => {
+        servHtml += `<tr class="border-b hover:bg-gray-50"><td class="p-2">${s.name}</td><td class="p-2">₹${s.rate}</td><td class="p-2 text-center whitespace-nowrap"><button onclick="editMasterService(${i})" class="text-blue-600 font-bold hover:text-blue-800 mr-2">Edit</button><button onclick="removeMasterService(${i})" class="text-red-500 font-bold hover:text-red-700">X</button></td></tr>`;
+    });
+    document.getElementById("masterServsTableBody").innerHTML = servHtml;
+}
+
+function editMasterDoctor(index) {
+    document.getElementById("newDocName").value = masterDoctors[index].name;
+    document.getElementById("newDocDept").value = masterDoctors[index].dept || '';
+    currentEditDocIndex = index;
+    let btn = document.getElementById("btnSaveDoc");
+    btn.innerText = "Update"; btn.classList.replace("bg-green-600", "bg-blue-600"); btn.classList.replace("hover:bg-green-700", "hover:bg-blue-700");
+}
+function addMasterDoctor() {
+    let name = document.getElementById("newDocName").value.trim();
+    let dept = document.getElementById("newDocDept").value.trim();
+    if(!name) return;
+    if (currentEditDocIndex > -1) {
+        masterDoctors[currentEditDocIndex] = {name, dept}; currentEditDocIndex = -1;
+        let btn = document.getElementById("btnSaveDoc"); btn.innerText = "Add"; btn.classList.replace("bg-blue-600", "bg-green-600"); btn.classList.replace("hover:bg-blue-700", "hover:bg-green-700");
+    } else masterDoctors.push({name, dept});
+    document.getElementById("newDocName").value = ''; document.getElementById("newDocDept").value = ''; saveMasters();
+}
+function removeMasterDoctor(index) { if(confirm("Remove this doctor?")) { masterDoctors.splice(index, 1); saveMasters(); } }
+
+function editMasterService(index) {
+    document.getElementById("newServName").value = masterServices[index].name;
+    document.getElementById("newServRate").value = masterServices[index].rate;
+    currentEditServIndex = index;
+    let btn = document.getElementById("btnSaveServ");
+    btn.innerText = "Update"; btn.classList.replace("bg-green-600", "bg-blue-600"); btn.classList.replace("hover:bg-green-700", "hover:bg-blue-700");
+}
+function addMasterService() {
+    let name = document.getElementById("newServName").value.trim();
+    let rate = parseFloat(document.getElementById("newServRate").value) || 0;
+    if(!name) return;
+    if (currentEditServIndex > -1) {
+        masterServices[currentEditServIndex] = {name, rate}; currentEditServIndex = -1;
+        let btn = document.getElementById("btnSaveServ"); btn.innerText = "Add"; btn.classList.replace("bg-blue-600", "bg-green-600"); btn.classList.replace("hover:bg-blue-700", "hover:bg-green-700");
+    } else masterServices.push({name, rate});
+    document.getElementById("newServName").value = ''; document.getElementById("newServRate").value = ''; saveMasters();
+}
+function removeMasterService(index) { if(confirm("Remove this service?")) { masterServices.splice(index, 1); saveMasters(); } }
+
+// --- BILL ENTRY LOGIC ---
+function autoFillRate() {
+    let sName = document.getElementById("serviceName").value;
+    if(serviceRatePresets[sName] !== undefined) document.getElementById("serviceRate").value = serviceRatePresets[sName];
+}
+function addService() {
+    let name = document.getElementById("serviceName").value;
+    let qty = parseFloat(document.getElementById("serviceQty").value) || 1;
+    let rate = parseFloat(document.getElementById("serviceRate").value) || 0;
+    let disc = parseFloat(document.getElementById("serviceDisc").value) || 0;
+    if(!name) return;
+    billServices.push({ name, qty, rate, amount: rate*qty, disc, net: (rate*qty)-disc });
+    document.getElementById("serviceName").value = ''; document.getElementById("serviceQty").value = '1'; document.getElementById("serviceRate").value = ''; document.getElementById("serviceDisc").value = '';
+    renderServices(); updatePreview();
+}
+function removeService(index) { billServices.splice(index, 1); renderServices(); updatePreview(); }
+function renderServices() {
+    let h = '';
+    billServices.forEach((s, i) => { h += `<tr class="border-b"><td class="p-1">${s.name}</td><td class="p-1 text-center">${s.qty}</td><td class="p-1 text-center">₹${s.rate}</td><td class="p-1 text-center">₹${s.net}</td><td class="p-1 text-center"><button onclick="removeService(${i})" class="text-red-600 font-bold hover:text-red-800">X</button></td></tr>`; });
+    document.getElementById("serviceEntryList").innerHTML = h;
+}
+function updatePreview() {
+    let token = document.getElementById("tokenNo").value;
+    let bill = document.getElementById("billNo").value; let name = document.getElementById("name").value;
+    let age = document.getElementById("age").value; let gender = document.getElementById("gender").value;
+    let ageSexStr = (age && gender) ? `${age} Yrs / ${gender}` : (age ? `${age} Yrs` : gender);
+    
+    document.getElementById("pToken").innerText = token;
+    document.getElementById("pBill").innerText = bill; document.getElementById("pUhid").innerText = document.getElementById("uhid").value;
+    document.getElementById("pName").innerText = name; document.getElementById("pAge").innerText = ageSexStr;
+    document.getElementById("pMobile").innerText = document.getElementById("mobile").value; document.getElementById("pGuardian").innerText = document.getElementById("guardian").value;
+    
+    let selectedDoc = document.getElementById("doctor").value;
+    let docObj = masterDoctors.find(d => d.name === selectedDoc);
+    if(docObj && docObj.dept && !document.getElementById("dept").value) document.getElementById("dept").value = docObj.dept;
+
+    document.getElementById("pDoctor").innerText = document.getElementById("doctor").value; document.getElementById("pDept").innerText = document.getElementById("dept").value;
+    let dt = document.getElementById("billDateTime").value;
+    document.getElementById("date").innerText = (dt ? new Date(dt) : new Date()).toLocaleString('en-IN', {day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true});
+
+    let ph = ''; let gTot = 0; let gDisc = 0; let gNet = 0;
+    if(billServices.length === 0) ph = `<tr><td colspan="6" class="text-gray-400 py-4">No services added yet.</td></tr>`;
+    else {
+        billServices.forEach(s => { gTot+=s.amount; gDisc+=s.disc; gNet+=s.net; ph+=`<tr><td class="text-left">${s.name}</td><td>${s.qty}</td><td>${s.rate}</td><td>${s.amount}</td><td>${s.disc}</td><td>${s.net}</td></tr>`; });
+    }
+    document.getElementById("pServicesTableBody").innerHTML = ph; document.getElementById("pTotal").innerText = gTot.toFixed(2); document.getElementById("pDiscShow").innerText = gDisc.toFixed(2); document.getElementById("pReceived").innerText = gNet.toFixed(2); document.getElementById("pWords").innerText = "Rupees " + numberToWords(Math.round(gNet));
+    document.getElementById("qrcode").innerHTML = "";
+    if(name || bill || gNet > 0) new QRCode(document.getElementById("qrcode"), { text: `Patient:${name} | Bill:${bill} | Amt:Rs.${gNet}`, width: 80, height: 80 });
+}
+
+function validateAndProcessBill(action) {
+    let token = document.getElementById("tokenNo").value;
+    let name = document.getElementById("name").value; let bill = document.getElementById("billNo").value; let mobile = document.getElementById("mobile").value;
+    if(!bill) { alert("Bill Number required!"); return; } if(!name) { alert("Patient Name required!"); return; }
+    if(mobile && mobile.length !== 10) { alert("Valid 10-digit mobile required."); return; }
+    if(billServices.length === 0) { alert("Add at least one service."); return; }
+
+    saveToHistory(token, bill, name, document.getElementById("date").innerText, document.getElementById("pReceived").innerText);
+    
+    localStorage.setItem('lastBillNo', parseInt(bill));
+    localStorage.setItem('lastTokenNo', parseInt(token));
+
+    if (action === 'print') window.print();
+    else if (action === 'pdf') generatePDF('printArea', `Bill_${bill}_${name.replace(/\s+/g, '_')}.pdf`);
+}
+function resetBillFields() {
+    ['uhid', 'name', 'age', 'gender', 'mobile', 'guardian', 'doctor', 'dept'].forEach(id => document.getElementById(id).value = '');
+    billServices = []; renderServices();
+    
+    document.getElementById("tokenNo").value = getNextTokenNo();
+    document.getElementById("billNo").value = (parseInt(localStorage.getItem('lastBillNo')) || 1000) + 1;
+    
+    setCurrentDateTime(); updatePreview();
+}
+
+// --- RX TAB LOGIC ---
+function updateTodayTokensList() {
+    let history = JSON.parse(localStorage.getItem('billHistory')) || [];
+    let datalist = document.getElementById("todayTokens");
+    datalist.innerHTML = "";
+    
+    let recent = [...history].reverse();
+    recent.forEach(h => {
+        if(h.token && h.name) {
+            datalist.innerHTML += `<option value="${h.token}">${h.name} (Bill: ${h.bill})</option>`;
+        }
+    });
+}
+
+function fetchPatientByToken() {
+    let tVal = document.getElementById("rxToken").value;
+    if(!tVal) return;
+    
+    let history = JSON.parse(localStorage.getItem('billHistory')) || [];
+    let patient = history.find(h => h.token == tVal);
+    
+    if(patient) {
+        document.getElementById("rxName").value = patient.name || '';
+        document.getElementById("rxAge").value = patient.age || '';
+        document.getElementById("rxGender").value = patient.gender || '';
+        document.getElementById("rxDoctor").value = patient.doctor || '';
+        updateRxPreview();
+    }
+}
+
+function addMedicine() {
+    let name = document.getElementById("medName").value.trim();
+    if(!name) return;
+    
+    let dosage = document.getElementById("medDosage").value;
+    let days = document.getElementById("medDays").value.trim();
+    let instruction = document.getElementById("medInstruction").value;
+    let customNotes = document.getElementById("medNotes").value.trim();
+    
+    let finalNotesArr = [];
+    if(instruction) finalNotesArr.push(instruction);
+    if(customNotes) finalNotesArr.push(customNotes);
+    let finalNotes = finalNotesArr.join(" | ");
+
+    rxMedicines.push({ name, dosage: dosage, days: days, notes: finalNotes });
+    
+    document.getElementById("medName").value = ''; 
+    document.getElementById("medDosage").value = ''; 
+    document.getElementById("medDays").value = ''; 
+    document.getElementById("medInstruction").value = '';
+    document.getElementById("medNotes").value = '';
+    
+    renderRxLists(); updateRxPreview();
+}
+
+function removeMedicine(index) { rxMedicines.splice(index, 1); renderRxLists(); updateRxPreview(); }
+
+function addInvestigation() {
+    let name = document.getElementById("invName").value.trim();
+    if(!name) return;
+    rxInvestigations.push(name);
+    document.getElementById("invName").value = '';
+    renderRxLists(); updateRxPreview();
+}
+
+function removeInvestigation(index) { rxInvestigations.splice(index, 1); renderRxLists(); updateRxPreview(); }
+
+function renderRxLists() {
+    let mHtml = '';
+    rxMedicines.forEach((m, i) => { 
+        mHtml += `<li><b>${m.name}</b> ${m.dosage ? '<span class="text-blue-800">['+m.dosage+']</span>' : ''} <button onclick="removeMedicine(${i})" class="text-red-500 ml-2 font-bold">x</button></li>`; 
+    });
+    document.getElementById("medEntryList").innerHTML = mHtml;
+
+    let iHtml = '';
+    rxInvestigations.forEach((inv, i) => { iHtml += `<li>${inv} <button onclick="removeInvestigation(${i})" class="text-red-500 ml-2 font-bold">x</button></li>`; });
+    document.getElementById("invEntryList").innerHTML = iHtml;
+}
+
+function updateRxPreview() {
+    document.getElementById("pRxToken").innerText = document.getElementById("rxToken").value;
+    
+    let name = document.getElementById("rxName").value;
+    let age = document.getElementById("rxAge").value;
+    let gender = document.getElementById("rxGender").value;
+    let ageSexStr = (age && gender) ? `${age} Yrs / ${gender}` : (age ? `${age} Yrs` : gender);
+
+    document.getElementById("pRxName").innerText = name;
+    document.getElementById("pRxAgeSex").innerText = ageSexStr;
+    
+    let dt = document.getElementById("rxDate").value;
+    document.getElementById("pRxDate").innerText = dt ? new Date(dt).toLocaleDateString('en-IN') : '';
+
+    let doc = document.getElementById("rxDoctor").value;
+    document.getElementById("pRxDoctorFooter").innerText = doc ? doc : "Doctor Signature";
+
+    // Vitals & Diagnosis
+    let bp = document.getElementById("rxBp").value; let wt = document.getElementById("rxWeight").value; let temp = document.getElementById("rxTemp").value;
+    let vArr = [];
+    if(bp) vArr.push(`BP: ${bp}`); if(wt) vArr.push(`Wt: ${wt}kg`); if(temp) vArr.push(`Temp: ${temp}`);
+    let vitalsStr = vArr.join(' | ');
+    
+    let diag = document.getElementById("rxDiagnosis").value;
+
+    document.getElementById("pRxVitals").innerText = vitalsStr;
+    document.getElementById("pRxVitalsBox").style.display = vitalsStr ? "block" : "none";
+    document.getElementById("pRxDiagnosis").innerText = diag;
+    document.getElementById("pRxDiagnosisBox").style.display = diag ? "block" : "none";
+
+    // Build Medicines Preview
+    let pMed = '';
+    rxMedicines.forEach((m, i) => {
+        let details = [];
+        if(m.dosage) details.push(`<span class="font-bold text-gray-800">${m.dosage}</span>`);
+        if(m.days) details.push(`For ${m.days} Days`);
+        if(m.notes) details.push(`(${m.notes})`);
+        
+        pMed += `<div class="rx-item"><span class="rx-item-name">${i+1}. ${m.name}</span>`;
+        if(details.length > 0) pMed += `<div class="rx-item-details">${details.join(' &nbsp;|&nbsp; ')}</div>`;
+        pMed += `</div>`;
+    });
+    document.getElementById("pRxMedicinesList").innerHTML = pMed;
+
+    // Build Investigations Preview
+    let pInv = '';
+    rxInvestigations.forEach((inv) => { pInv += `<li>${inv}</li>`; });
+    document.getElementById("pRxInvestigationsList").innerHTML = pInv;
+    document.getElementById("pRxInvBox").style.display = rxInvestigations.length > 0 ? "block" : "none";
+}
+
+function validateAndProcessRx(action) {
+    let name = document.getElementById("rxName").value;
+    if(!name) { alert("Patient Name is required on prescription!"); return; }
+    
+    if (action === 'print') window.print();
+    else if (action === 'pdf') generatePDF('printRxArea', `Rx_${name.replace(/\s+/g, '_')}.pdf`);
+}
+
+function resetRxFields() {
+    ['rxToken', 'rxName', 'rxAge', 'rxGender', 'rxDoctor', 'rxBp', 'rxWeight', 'rxTemp', 'rxDiagnosis', 'medName', 'medDosage', 'medDays', 'medInstruction', 'medNotes', 'invName'].forEach(id => document.getElementById(id).value = '');
+    rxMedicines = []; rxInvestigations = [];
+    document.getElementById("rxDate").valueAsDate = new Date();
+    renderRxLists(); updateRxPreview();
+}
+
+// --- SHARED UTILS ---
+function numberToWords(num) {
+    if (num === 0) return "Zero";
+    let a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+    let b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    if ((num = num.toString()).length > 9) return 'overflow';
+    let n = ('000000000' + num).substr(-9).match(/^(\d{2})(\d{2})(\d{2})(\d{1})(\d{2})$/);
+    if (!n) return; let str = '';
+    str += (n[1] != 0) ? (a[Number(n[1])] || b[n[1][0]] + ' ' + a[n[1][1]]) + 'Crore ' : '';
+    str += (n[2] != 0) ? (a[Number(n[2])] || b[n[2][0]] + ' ' + a[n[2][1]]) + 'Lakh ' : '';
+    str += (n[3] != 0) ? (a[Number(n[3])] || b[n[3][0]] + ' ' + a[n[3][1]]) + 'Thousand ' : '';
+    str += (n[4] != 0) ? (a[Number(n[4])] || b[n[4][0]] + ' ' + a[n[4][1]]) + 'Hundred ' : '';
+    str += (n[5] != 0) ? ((str != '') ? 'and ' : '') + (a[Number(n[5])] || b[n[5][0]] + ' ' + a[n[5][1]]) : '';
+    return str.trim() + " Only";
+}
+
+function generatePDF(elementId, filename) {
+    const element = document.getElementById(elementId);
+    element.style.margin = '0'; element.style.padding = '10mm';
+    const opt = { margin: 0, filename: filename, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } };
+    html2pdf().set(opt).from(element).save().then(() => { element.style.margin = 'auto'; });
+}
+
+function saveToHistory(token, bill, name, dateStr, totalStr) {
+    let history = JSON.parse(localStorage.getItem('billHistory')) || [];
+    
+    // Grab extra data to save for the Auto-Fetch system
+    let age = document.getElementById("age").value;
+    let gender = document.getElementById("gender").value;
+    let doctor = document.getElementById("doctor").value;
+
+    let existingIndex = history.findIndex(h => h.bill === bill);
+    let entry = { token, bill, date: dateStr, name, age, gender, doctor, amount: totalStr };
+    
+    if (existingIndex > -1) history[existingIndex] = entry; 
+    else history.push(entry);
+    
+    localStorage.setItem('billHistory', JSON.stringify(history));
+    renderHistory();
+    updateTodayTokensList(); // Refresh dropdown for Rx Tab
+}
+
+function renderHistory() {
+    let history = JSON.parse(localStorage.getItem('billHistory')) || [];
+    let tbody = document.getElementById('historyTableBody');
+    if (history.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-gray-500 font-bold bg-white">No billing history found.</td></tr>'; return; }
+    let historyCopy = [...history].reverse(); let html = '';
+    historyCopy.forEach(h => { html += `<tr class="border-b bg-white hover:bg-gray-50"><td class="p-3 border font-bold text-green-700">${h.token || '-'}</td><td class="p-3 border">${h.bill}</td><td class="p-3 border">${h.date}</td><td class="p-3 border font-semibold">${h.name}</td><td class="p-3 border text-green-700 font-bold">₹${h.amount}</td></tr>`; });
+    tbody.innerHTML = html;
+}
+
+function clearHistory() { if(confirm("Clear all history?")) { localStorage.removeItem('billHistory'); renderHistory(); updateTodayTokensList(); } }
+
+// --- SETTINGS LOGIC ---
+function fileToBase64(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.readAsDataURL(file); reader.onload = () => resolve(reader.result); reader.onerror = error => reject(error); }); }
+function getInitials(name) { if (!name) return "H"; const words = name.trim().split(/\s+/); if (words.length === 1) return words[0].substring(0, 2).toUpperCase(); return (words[0][0] + words[1][0]).toUpperCase(); }
+
+async function saveSettings() {
+    const hName = document.getElementById('setHospitalName').value; const addr1 = document.getElementById('setAddress1').value; const addr2 = document.getElementById('setAddress2').value; const phone = document.getElementById('setPhone').value;
+    localStorage.setItem('hospitalName', hName); localStorage.setItem('address1', addr1); localStorage.setItem('address2', addr2); localStorage.setItem('phone', phone);
+    const logoFile = document.getElementById('setLogoFile').files[0]; if (logoFile) localStorage.setItem('logoImg', await fileToBase64(logoFile));
+    const signFile = document.getElementById('setSignatureFile').files[0]; if (signFile) localStorage.setItem('signImg', await fileToBase64(signFile));
+    
+    document.getElementById('saveMessage').classList.remove('hidden'); setTimeout(() => document.getElementById('saveMessage').classList.add('hidden'), 3000);
+    document.getElementById('setLogoFile').value = ''; document.getElementById('setSignatureFile').value = '';
+    loadSettings();
+}
+
+function loadSettings() {
+    const hName = localStorage.getItem('hospitalName') || 'ARYAVART HOSPITAL'; const addr1 = localStorage.getItem('address1') || 'N.H-58 Near Toll Plaza Roorkee Road'; const addr2 = localStorage.getItem('address2') || 'Daurala, Meerut (U.P.)'; const phone = localStorage.getItem('phone') || 'PH : +91-7055218361';
+    const logoImg = localStorage.getItem('logoImg'); const signImg = localStorage.getItem('signImg');
+
+    document.getElementById('setHospitalName').value = hName; document.getElementById('setAddress1').value = addr1; document.getElementById('setAddress2').value = addr2; document.getElementById('setPhone').value = phone;
+
+    // Apply to Bill Preview
+    document.getElementById('pHospitalName').innerText = hName; document.getElementById('pAddress1').innerText = addr1; document.getElementById('pAddress2').innerText = addr2; document.getElementById('pPhone').innerText = phone;
+    // Apply to Rx Preview
+    document.getElementById('pHospitalNameRx').innerText = hName; document.getElementById('pAddress1Rx').innerText = addr1; document.getElementById('pAddress2Rx').innerText = addr2; document.getElementById('pPhoneRx').innerText = phone;
+
+    const pLogo = document.getElementById('pLogo'); const pAutoLogo = document.getElementById('pAutoLogo');
+    const pLogoRx = document.getElementById('pLogoRx'); const pAutoLogoRx = document.getElementById('pAutoLogoRx');
+
+    if (logoImg) {
+        pLogo.src = logoImg; pLogo.style.display = 'block'; pAutoLogo.style.display = 'none';
+        pLogoRx.src = logoImg; pLogoRx.style.display = 'block'; pAutoLogoRx.style.display = 'none';
+    } else {
+        pLogo.style.display = 'none'; pAutoLogo.innerText = getInitials(hName); pAutoLogo.style.display = 'flex';
+        pLogoRx.style.display = 'none'; pAutoLogoRx.innerText = getInitials(hName); pAutoLogoRx.style.display = 'flex';
+    }
+
+    const pSignature = document.getElementById('pSignature');
+    const pSignatureRx = document.getElementById('pSignatureRx');
+    if (signImg) {
+        pSignature.src = signImg; pSignature.style.display = 'block';
+        pSignatureRx.src = signImg; pSignatureRx.style.display = 'block';
+    } else {
+        pSignature.style.display = 'none';
+        pSignatureRx.style.display = 'none';
+    }
+}
+</script>
+
+</body>
+</html>
